@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/power_and_utilities_data.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: #0d0d1a;
+      color: #e0e0e0;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding: 8px 10px 6px;
+      gap: 6px;
+    }
+
+    /* ── Controls bar ── */
+    .pu-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .pu-controls select,
+    .pu-controls input {
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid #3a3a5e;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      font-size: 12px;
+    }
+    .pu-controls input { width: 190px; }
+    .pu-stats {
+      font-size: 11px;
+      color: #888;
+      margin-left: auto;
+      white-space: nowrap;
+    }
+
+    /* ── Main layout: map left, charts right ── */
+    #main-layout {
+      display: flex;
+      flex: 1;
+      gap: 8px;
+      min-height: 0;
+    }
+
+    /* ── Map ── */
+    #map-container {
+      flex: 0 0 62%;
+      position: relative;
+      min-height: 0;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      border-radius: 6px;
+      border: 1px solid #2a2a4e;
+      overflow: hidden;
+    }
+
+    /* ── Popup ── */
+    .popup-name { font-weight: 700; font-size: 13px; margin-bottom: 4px; color: #111; }
+    .popup-row  { font-size: 11px; color: #555; line-height: 1.5; }
+    .popup-types { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 3px; }
+    .popup-type {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 600;
+      color: #fff;
+    }
+    .popup-revenue { font-size: 12px; font-weight: 700; color: #2196F3; margin-top: 3px; }
+
+    /* ── Legend (overlay on map) ── */
+    #legend {
+      position: absolute;
+      bottom: 22px;
+      left: 10px;
+      z-index: 1000;
+      background: rgba(255,255,255,0.95);
+      border-radius: 6px;
+      padding: 5px 9px 7px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.25);
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    #legend h3 { font-size: 8px; font-weight: 700; margin: 0 0 3px; color: #666; text-transform: uppercase; letter-spacing: 0.06em; }
+    #legendItems { display: grid; grid-template-columns: repeat(5, auto); gap: 1px 10px; }
+    .legend-item { display: flex; align-items: center; gap: 3px; padding: 1px 0; cursor: pointer; }
+    .legend-item:hover { opacity: 0.65; }
+    .legend-item.active { font-weight: 700; }
+    .legend-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .legend-label { color: #333; font-size: 9px; }
+    .legend-count { color: #999; font-size: 8px; margin-left: 1px; }
+    #legendNote {
+      margin-top: 3px;
+      padding-top: 3px;
+      border-top: 1px solid #eee;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 8px;
+      color: #666;
+    }
+    .legend-multi-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #2196F3;
+      border: 2px solid #e63946;
+      box-sizing: border-box;
+    }
+
+    /* ── Charts container (right side) ── */
+    #charts-container {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #1a1a2e;
+      border-radius: 6px;
+      overflow: hidden;
+      min-width: 0;
+    }
+    .chart-section {
+      display: flex;
+      flex-direction: column;
+      padding: 9px 12px;
+      flex: 1;
+      min-height: 0;
+    }
+    .chart-section-header {
+      font-size: 10px;
+      font-weight: 700;
+      color: #aaa;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      margin-bottom: 3px;
+      flex-shrink: 0;
+    }
+    #chart-bars { flex: 1; position: relative; min-height: 0; overflow: hidden; }
+    #chart-bars svg { display: block; }
+    #chart-divider { height: 1px; background: #2e2e50; margin: 0 12px; flex-shrink: 0; }
+    #chart-pie { flex: 1; min-height: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+
+  <!-- Controls bar -->
+  <div class="pu-controls">
+    <select id="typeFilter"><option value="">All Types</option></select>
+    <select id="countryFilter"><option value="">All Countries</option></select>
+<span id="stats" class="pu-stats">Loading...</span>
+  </div>
+
+  <!-- Main layout -->
+  <div id="main-layout">
+
+    <!-- Map (left) -->
+    <div id="map-container">
+      <div id="map">
+        <div id="legend">
+          <h3>Type</h3>
+          <div id="legendItems"></div>
+          <div id="legendNote">
+            <span class="legend-multi-dot"></span>
+            <span>Multi-role: border = 1st type, fill = 2nd type</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Charts (right) -->
+    <div id="charts-container">
+      <div class="chart-section">
+        <div class="chart-section-header">Companies by Type</div>
+        <div id="chart-bars"></div>
+      </div>
+      <div id="chart-divider"></div>
+      <div class="chart-section">
+        <div class="chart-section-header">Companies by Country (Top 10)</div>
+        <div id="chart-pie"></div>
+      </div>
+    </div>
+
+  </div>
+
+<script>
+const YEARS = [2023, 2024, 2025];
+
+const TYPE_COLORS = {
+  "GENCO":                   "#e63946",
+  "TRANSCO":                 "#9c27b0",
+  "DISCO":                   "#2196F3",
+  "Retailer":                "#ff9800",
+  "ISO":                     "#00bcd4",
+  "Market Operator":         "#4caf50",
+  "Regulator":               "#795548",
+  "Consumer":                "#607d8b",
+  "Energy Trader":           "#f4a261",
+  "Solution Provider": "#2a9d8f",
+  "R&D / Consulting":        "#e9c46a",
+  "Other":                   "#9e9e9e"
+};
+
+const COUNTRY_COLORS = [
+  "#4FC3F7","#81C784","#FFB74D","#E57373","#BA68C8",
+  "#4DB6AC","#F06292","#AED581","#FFD54F","#90A4AE","#6c6c8a"
+];
+
+const map = L.map("map", { preferCanvas: true }).setView([30, 165], 2);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  maxZoom: 19
+}).addTo(map);
+
+const normLng = lng => lng < -30 ? lng + 360 : lng;
+
+let allData = [];
+let circles = [];
+let globalMaxRevenue = 1;
+
+function getColor(type) { return TYPE_COLORS[type] || "#9e9e9e"; }
+
+function getTotalRevenue(d) {
+  if (!d.revenue) return 0;
+  return Object.values(d.revenue).reduce((s, v) => s + v, 0);
+}
+
+function calcRadius(d) {
+  const amount = getTotalRevenue(d);
+  const base = (!amount || amount <= 0) ? 5 : 5 + Math.sqrt(amount / globalMaxRevenue) * 37;
+  return d.types.length > 1 ? base + 2 : base;
+}
+
+function applyFilters() {
+  const typeF    = document.getElementById("typeFilter").value;
+  const countryF = document.getElementById("countryFilter").value;
+  let shown = 0, multiShown = 0;
+
+  circles.forEach((circle, i) => {
+    const d = allData[i];
+    const visible =
+      (!typeF    || d.types.includes(typeF)) &&
+      (!countryF || d.country === countryF);
+
+    if (visible) {
+      circle.setRadius(calcRadius(d));
+      circle.setStyle({ opacity: 0.9, fillOpacity: 0.75 });
+      shown++;
+      if (d.types.length > 1) multiShown++;
+    } else {
+      circle.setRadius(0);
+      circle.setStyle({ opacity: 0, fillOpacity: 0 });
+    }
+  });
+
+  const multiStr = multiShown > 0 ? ` (${multiShown} multi-role)` : "";
+  document.getElementById("stats").textContent = `${shown.toLocaleString()} companies shown${multiStr}`;
+
+  document.querySelectorAll(".legend-item").forEach(el => {
+    el.classList.toggle("active", el.dataset.type === typeF);
+  });
+
+  renderCharts();
+}
+
+function getFilteredData() {
+  const typeF    = document.getElementById("typeFilter").value;
+  const countryF = document.getElementById("countryFilter").value;
+  return allData.filter(d =>
+    (!typeF    || d.types.includes(typeF)) &&
+    (!countryF || d.country === countryF)
+  );
+}
+
+function renderCharts() {
+  const filtered = getFilteredData();
+  renderTypeBarChart(filtered);
+  renderCountryPieChart(filtered);
+}
+
+function renderTypeBarChart(filtered) {
+  const counts = {};
+  filtered.forEach(d => { d.types.forEach(t => { counts[t] = (counts[t] || 0) + 1; }); });
+
+  const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const maxCount = Math.max(1, ...sorted.map(([, v]) => v));
+
+  const container = document.getElementById("chart-bars");
+  container.innerHTML = "";
+  const W = container.clientWidth || 300;
+  const H = container.clientHeight || 220;
+
+  const maxLabelLen = sorted.reduce((m, [t]) => Math.max(m, t.length), 0);
+  const PAD = { left: Math.max(100, maxLabelLen * 6.8 + 10), right: 50, top: 8, bottom: 8 };
+  const chartW = W - PAD.left - PAD.right;
+  const chartH = H - PAD.top - PAD.bottom;
+  const barH   = sorted.length > 0 ? Math.min(24, chartH / sorted.length * 0.72) : 0;
+  const rowH   = sorted.length > 0 ? chartH / sorted.length : 0;
+
+  const ns  = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", W);
+  svg.setAttribute("height", H);
+
+  sorted.forEach(([type, cnt], i) => {
+    const yCenter = PAD.top + rowH * i + rowH / 2;
+    const yTop    = yCenter - barH / 2;
+    const bW      = (cnt / maxCount) * chartW;
+    const color   = getColor(type);
+
+    const lbl = document.createElementNS(ns, "text");
+    lbl.setAttribute("x", PAD.left - 6);
+    lbl.setAttribute("y", yCenter + 4);
+    lbl.setAttribute("text-anchor", "end");
+    lbl.setAttribute("fill", "#ddd");
+    lbl.setAttribute("font-size", "11");
+    lbl.setAttribute("font-weight", "600");
+    lbl.textContent = type;
+    svg.appendChild(lbl);
+
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("x", PAD.left);
+    rect.setAttribute("y", yTop);
+    rect.setAttribute("width", bW);
+    rect.setAttribute("height", barH);
+    rect.setAttribute("fill", color);
+    rect.setAttribute("stroke", "#1a1a2e");
+    rect.setAttribute("stroke-width", "0.5");
+    rect.style.cursor = "pointer";
+    const tip = document.createElementNS(ns, "title");
+    tip.textContent = `${type}: ${cnt} companies`;
+    rect.appendChild(tip);
+    rect.addEventListener("click", () => {
+      const sel = document.getElementById("typeFilter");
+      sel.value = (sel.value === type) ? "" : type;
+      applyFilters();
+    });
+    svg.appendChild(rect);
+
+    const cntLbl = document.createElementNS(ns, "text");
+    cntLbl.setAttribute("x", PAD.left + bW + 5);
+    cntLbl.setAttribute("y", yCenter + 4);
+    cntLbl.setAttribute("fill", "#ccc");
+    cntLbl.setAttribute("font-size", "10");
+    cntLbl.setAttribute("font-weight", "bold");
+    cntLbl.textContent = cnt.toLocaleString();
+    svg.appendChild(cntLbl);
+  });
+
+  container.appendChild(svg);
+}
+
+function renderCountryPieChart(filtered) {
+  const countryCounts = {};
+  filtered.forEach(d => {
+    const c = d.country || "Unknown";
+    countryCounts[c] = (countryCounts[c] || 0) + 1;
+  });
+
+  const sortedC   = Object.entries(countryCounts).sort((a, b) => b[1] - a[1]);
+  const top10     = sortedC.slice(0, 10);
+  const othersVal = sortedC.slice(10).reduce((s, [, v]) => s + v, 0);
+  const slices    = othersVal > 0 ? [...top10, ["Others", othersVal]] : top10;
+  const grandTotal = slices.reduce((s, [, v]) => s + v, 0);
+
+  const container = document.getElementById("chart-pie");
+  container.innerHTML = "";
+  if (!grandTotal) return;
+
+  const W = container.clientWidth || 300;
+  const H = container.clientHeight || 260;
+
+  const pieD = Math.min(H, W * 0.52);
+  const R    = pieD / 2 - 10;
+  const cx   = pieD / 2;
+  const cy   = H / 2;
+  const legendX = pieD + 8;
+  const legendW = W - legendX - 8;
+  const itemH   = Math.min(20, (H - 8) / slices.length);
+  const legendStartY = (H - slices.length * itemH) / 2;
+
+  const ns  = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", W);
+  svg.setAttribute("height", H);
+
+  let startAngle = -Math.PI / 2;
+
+  slices.forEach(([name, val], i) => {
+    const frac     = val / grandTotal;
+    const angle    = frac * 2 * Math.PI;
+    const endAngle = startAngle + angle;
+    const color    = COUNTRY_COLORS[Math.min(i, COUNTRY_COLORS.length - 1)];
+
+    const x1 = cx + R * Math.cos(startAngle);
+    const y1 = cy + R * Math.sin(startAngle);
+    const x2 = cx + R * Math.cos(endAngle);
+    const y2 = cy + R * Math.sin(endAngle);
+    const largeArc = angle > Math.PI ? 1 : 0;
+
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", `M${cx},${cy} L${x1},${y1} A${R},${R} 0 ${largeArc} 1 ${x2},${y2} Z`);
+    path.setAttribute("fill", color);
+    path.setAttribute("stroke", "#1a1a2e");
+    path.setAttribute("stroke-width", "1.5");
+
+    const tip = document.createElementNS(ns, "title");
+    tip.textContent = `${name}: ${val} (${(frac * 100).toFixed(1)}%)`;
+    path.appendChild(tip);
+
+    if (name !== "Others") {
+      path.style.cursor = "pointer";
+      path.addEventListener("click", () => {
+        const sel = document.getElementById("countryFilter");
+        sel.value = (sel.value === name) ? "" : name;
+        applyFilters();
+      });
+    }
+    svg.appendChild(path);
+    startAngle = endAngle;
+  });
+
+  slices.forEach(([name, val], i) => {
+    const color = COUNTRY_COLORS[Math.min(i, COUNTRY_COLORS.length - 1)];
+    const y     = legendStartY + i * itemH + itemH / 2;
+
+    const dot = document.createElementNS(ns, "circle");
+    dot.setAttribute("cx", legendX + 5); dot.setAttribute("cy", y);
+    dot.setAttribute("r", "5"); dot.setAttribute("fill", color);
+    svg.appendChild(dot);
+
+    const maxChars = Math.max(5, Math.floor((legendW - 52) / 6.5));
+    const nameLbl  = document.createElementNS(ns, "text");
+    nameLbl.setAttribute("x", legendX + 14); nameLbl.setAttribute("y", y + 4);
+    nameLbl.setAttribute("fill", "#ccc"); nameLbl.setAttribute("font-size", "11");
+    nameLbl.textContent = name.length > maxChars ? name.slice(0, maxChars - 1) + "…" : name;
+    svg.appendChild(nameLbl);
+
+    const valLbl = document.createElementNS(ns, "text");
+    valLbl.setAttribute("x", legendX + legendW); valLbl.setAttribute("y", y + 4);
+    valLbl.setAttribute("text-anchor", "end"); valLbl.setAttribute("fill", "#888");
+    valLbl.setAttribute("font-size", "10");
+    valLbl.textContent = val.toLocaleString();
+    svg.appendChild(valLbl);
+  });
+
+  container.appendChild(svg);
+}
+
+function buildCircles(data) {
+  circles = data.map(d => {
+    const isMulti         = d.types.length > 1;
+    const primaryColor    = getColor(d.types[0] || "Other");
+    const secondaryColor  = isMulti ? getColor(d.types[1]) : primaryColor;
+    const circle = L.circleMarker([d.lat, normLng(d.lng)], {
+      radius: isMulti ? 7 : 5,
+      color: primaryColor,
+      fillColor: secondaryColor,
+      weight: isMulti ? 3 : 1,
+      opacity: 0.9, fillOpacity: 0.75
+    }).addTo(map);
+
+    circle.bindPopup(() => {
+      const typeBadges = d.types.map(t =>
+        `<span class="popup-type" style="background:${getColor(t)}">${t}</span>`
+      ).join("");
+      return `
+        <div class="popup-name">${d.anonName}</div>
+        <div class="popup-types">${typeBadges}</div>
+      `;
+    }, { maxWidth: 260 });
+
+    return circle;
+  });
+}
+
+function buildLegend(typesByCount) {
+  const container = document.getElementById("legendItems");
+  container.innerHTML = "";
+  typesByCount.forEach(([type, cnt]) => {
+    const color = getColor(type);
+    const item  = document.createElement("div");
+    item.className  = "legend-item";
+    item.dataset.type = type;
+    item.innerHTML = `
+      <div class="legend-dot" style="background:${color}"></div>
+      <span class="legend-label">${type}</span>
+      <span class="legend-count">${cnt}</span>
+    `;
+    item.addEventListener("click", () => {
+      const sel = document.getElementById("typeFilter");
+      sel.value = (sel.value === type) ? "" : type;
+      applyFilters();
+    });
+    container.appendChild(item);
+  });
+}
+
+Promise.resolve(PU_DATA).then(data => {
+  allData = data.filter(d => !isNaN(d.lat) && !isNaN(d.lng));
+
+  // Anonymize company names: TYPE1-TYPE2-N
+  const comboCounters = {};
+  allData.forEach(d => {
+    const key = d.types.join('-') || 'Other';
+    comboCounters[key] = (comboCounters[key] || 0) + 1;
+    d.anonName = `${key}-${comboCounters[key]}`;
+  });
+
+  const typeCounts = {};
+  allData.forEach(d => { d.types.forEach(t => { typeCounts[t] = (typeCounts[t] || 0) + 1; }); });
+  const sortedTypes = Object.entries(typeCounts).sort((a, b) => b[1] - a[1]);
+
+  allData.forEach(d => {
+    const total = getTotalRevenue(d);
+    if (total > globalMaxRevenue) globalMaxRevenue = total;
+  });
+
+  const typeSel = document.getElementById("typeFilter");
+  sortedTypes.forEach(([type, cnt]) => {
+    const opt = document.createElement("option");
+    opt.value = type; opt.textContent = `${type} (${cnt})`;
+    typeSel.appendChild(opt);
+  });
+
+  const countries = [...new Set(allData.map(d => d.country).filter(Boolean))].sort();
+  const ctrSel    = document.getElementById("countryFilter");
+  countries.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c; opt.textContent = c;
+    ctrSel.appendChild(opt);
+  });
+
+  buildLegend(sortedTypes);
+  buildCircles(allData);
+
+  if (allData.length) {
+    const bounds = L.latLngBounds(allData.map(d => [d.lat, normLng(d.lng)]));
+    map.fitBounds(bounds.pad(0.05));
+  }
+
+  applyFilters();
+
+  typeSel.addEventListener("change", applyFilters);
+  ctrSel.addEventListener("change", applyFilters);
+});
+
+window.addEventListener("resize", () => renderCharts());
+</script>
+</body>
+</html>
